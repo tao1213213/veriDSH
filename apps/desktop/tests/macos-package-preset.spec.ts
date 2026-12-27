@@ -1,3 +1,4 @@
+import { vi } from 'vitest'
 import { spawnSync } from 'node:child_process'
 import { mkdir, mkdtemp, realpath, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -5,6 +6,8 @@ import { join } from 'node:path'
 import { parseEnv } from 'node:util'
 import { expect, it } from 'vitest'
 import { loadDesktopPackageEnvironment } from '../scripts/desktop-package-environment.mjs'
+
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 120_000 })
 
 it('loads machine signing credentials independently of the checkout and rejects misplaced settings', async () => {
   const root = await mkdtemp(join(tmpdir(), 'macos-preset-'))

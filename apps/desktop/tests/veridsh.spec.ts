@@ -37,9 +37,15 @@ describe('veriDSH Desktop', () => {
 
   it('allows an isolated Windows installer test ID without enabling publishing', () => {
     const appId = 'com.deepseek.harness.installertest.nfixture'
-    const config = createElectronBuilderConfig({ DSH_DESKTOP_APP_ID: appId, DSH_DESKTOP_UNSIGNED: '1' }, 'win32', 'x64')
+    const config = createElectronBuilderConfig({
+      DSH_DESKTOP_APP_ID: appId, DSH_DESKTOP_UNSIGNED: '1',
+      DSH_DESKTOP_MANDATORY_UPDATE_TEST_ORIGIN: 'https://policy.example.com',
+      DSH_DESKTOP_MANDATORY_UPDATE_CONFIG: JSON.stringify({ allowedAuthOrigins: ['https://login.example.com'] }),
+    }, 'win32', 'x64')
     expect(config).toMatchObject({ appId, productName: 'veriDSH', publish: null })
-    expect(config.extraMetadata).not.toHaveProperty('dshMandatoryUpdatePolicy')
+    expect(config.extraMetadata).toMatchObject({
+      dshMandatoryUpdatePolicy: { origin: 'https://policy.example.com', authentication: 'feishu-test' },
+    })
   })
 
   it.each([
@@ -48,7 +54,13 @@ describe('veriDSH Desktop', () => {
   ] as const)('shares the profile and installs an independent $target application', ({ platform, arch, target, launcher, executable }) => {
     const invocation = parseDesktopPackageInvocation(['--unsigned'], platform, arch)
     expect(invocation).toMatchObject({ target: { name: target } })
-    const env = localUnsignedPackageEnvironment({})
+    const env = platform === 'win32'
+      ? {
+        ...localUnsignedPackageEnvironment({}),
+        DSH_DESKTOP_MANDATORY_UPDATE_TEST_ORIGIN: 'https://policy.example.com',
+        DSH_DESKTOP_MANDATORY_UPDATE_CONFIG: JSON.stringify({ allowedAuthOrigins: ['https://login.example.com'] }),
+      }
+      : localUnsignedPackageEnvironment({})
     validateDesktopPackageEnvironment(env, invocation.target, invocation)
     const config = createElectronBuilderConfig(env, platform, arch)
     expect(config).toMatchObject({
@@ -57,7 +69,13 @@ describe('veriDSH Desktop', () => {
       extraMetadata: { name: 'veridsh', productName: 'veriDSH' },
       artifactName: 'veriDSH-${version}-${os}-${arch}-unsigned.${ext}',
     })
-    expect(config.extraMetadata).not.toHaveProperty('dshMandatoryUpdatePolicy')
+    if (platform === 'win32') {
+      expect(config.extraMetadata).toMatchObject({
+        dshMandatoryUpdatePolicy: { origin: 'https://policy.example.com', authentication: 'feishu-test' },
+      })
+    } else {
+      expect(config.extraMetadata).not.toHaveProperty('dshMandatoryUpdatePolicy')
+    }
     const paths = unpackedDesktopPaths(config.directories.output, target, config.productName)
     expect(paths.executable.endsWith(executable)).toBe(true)
     for (const resource of config.extraResources) {
@@ -107,6 +125,8 @@ describe('veriDSH Desktop', () => {
       DSH_DESKTOP_APP_ID: 'com.vharness.veridsh', DSH_DESKTOP_MACOS_SKIP_NOTARIZATION: '1',
       DSH_DESKTOP_MACOS_SIGNING_IDENTITY: 'Example (ABCDEFG123)', DSH_DESKTOP_MACOS_TEAM_ID: 'ABCDEFG123',
       CSC_LINK: import.meta.filename, CSC_KEY_PASSWORD: 'fixture',
+      DSH_DESKTOP_MANDATORY_UPDATE_TEST_ORIGIN: 'https://policy.example.com',
+      DSH_DESKTOP_MANDATORY_UPDATE_CONFIG: JSON.stringify({ allowedAuthOrigins: ['https://login.example.com'] }),
     }
     validateDesktopPackageEnvironment(env, invocation.target, invocation)
     expect(() => { validateDesktopPackageEnvironment({ ...env, CSC_LINK: '' }, invocation.target, invocation) }).toThrow(/CSC_LINK/u)
@@ -118,7 +138,9 @@ describe('veriDSH Desktop', () => {
       dmg: { sign: true },
       artifactName: 'veriDSH-${version}-${os}-${arch}-unnotarized.${ext}',
     })
-    expect(config.extraMetadata).not.toHaveProperty('dshMandatoryUpdatePolicy')
+    expect(config.extraMetadata).toMatchObject({
+      dshMandatoryUpdatePolicy: { origin: 'https://policy.example.com', authentication: 'feishu-test' },
+    })
     expect(config.directories.output).toContain('unnotarized-artifacts')
   })
 
@@ -129,6 +151,8 @@ describe('veriDSH Desktop', () => {
       DSH_DESKTOP_MACOS_SIGNING_IDENTITY: 'Example (ABCDEFG123)', DSH_DESKTOP_MACOS_TEAM_ID: 'ABCDEFG123',
       CSC_LINK: import.meta.filename, CSC_KEY_PASSWORD: 'fixture',
       APPLE_API_KEY: import.meta.filename, APPLE_API_KEY_ID: 'fixture', APPLE_API_ISSUER: 'team',
+      DSH_DESKTOP_MANDATORY_UPDATE_TEST_ORIGIN: 'https://policy.example.com',
+      DSH_DESKTOP_MANDATORY_UPDATE_CONFIG: JSON.stringify({ allowedAuthOrigins: ['https://login.example.com'] }),
     }
     validateDesktopPackageEnvironment(env, invocation.target, invocation)
     const config = createElectronBuilderConfig(env, 'darwin', 'arm64')
@@ -137,14 +161,20 @@ describe('veriDSH Desktop', () => {
       publish: [{ provider: 'generic', url: 'https://github.com/vharness/veriDSH/releases/latest/download/', channel: 'stable' }],
       artifactName: 'veriDSH-${version}-${os}-${arch}.${ext}',
     })
-    expect(config.extraMetadata).not.toHaveProperty('dshMandatoryUpdatePolicy')
+    expect(config.extraMetadata).toMatchObject({
+      dshMandatoryUpdatePolicy: { origin: 'https://policy.example.com', authentication: 'feishu-test' },
+    })
     expect(config.extraMetadata).not.toHaveProperty('dshDesktopUpdateChannel')
     expect(() => { validateDesktopPackageEnvironment({ ...env, APPLE_API_KEY_ID: '' }, invocation.target, invocation) })
       .toThrow(/APPLE_API_KEY_ID/u)
   })
 
   it('rejects unsupported platforms and signing modes', () => {
-    const env = { DSH_DESKTOP_APP_ID: 'com.vharness.veridsh' }
+    const env = {
+      DSH_DESKTOP_APP_ID: 'com.vharness.veridsh',
+      DSH_DESKTOP_MANDATORY_UPDATE_TEST_ORIGIN: 'https://policy.example.com',
+      DSH_DESKTOP_MANDATORY_UPDATE_CONFIG: JSON.stringify({ allowedAuthOrigins: ['https://login.example.com'] }),
+    }
     expect(() => createElectronBuilderConfig(env, 'win32', 'x64')).toThrow(/unsigned/u)
     expect(() => createElectronBuilderConfig({ ...env, DSH_DESKTOP_UNSIGNED: '1' }, 'darwin', 'x64')).toThrow(/mac-arm64/u)
     expect(() => { validateDesktopPackageEnvironment(env, { platform: 'darwin', arch: 'x64' }, { skipNotarization: true }) })

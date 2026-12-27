@@ -10,7 +10,7 @@ import { dshSurfaceEventPayload } from '@deepseek-ai/cordis'
  * @module @deepseek-ai/dsh-session/surface
  */
 
-import type { Message } from '@deepseek-ai/dsh-llm'
+import type { Message } from '@deepseek-ai/dsh-llm/types'
 import { KNOWN_SESSION_EVENT_TYPES } from './known-event-types.ts'
 import type {
   SessionEvent,

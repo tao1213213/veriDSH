@@ -4,7 +4,7 @@ import { dshMergeChildRoute } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { ReasoningEffortId } from '@deepseek-ai/dsh-llm/types'
 import type { LlmRuntime } from '@deepseek-ai/dsh-llm'
-import type { AgentOptions } from '@deepseek-ai/dsh-agent'
+import type { AgentOptions, ModelSelection } from '@deepseek-ai/dsh-agent'
 import { SubagentError } from '@deepseek-ai/dsh-subagent'
 import { ToolArgsError, ToolContextUnavailableError } from '@deepseek-ai/dsh-tools'
 import z from '@deepseek-ai/schemastery'
@@ -118,7 +118,7 @@ const ROUTE_DISCOVERY_HINT = ' Call `list_subagent_models`, if available, to see
  * @param request - Route fields read by {@link delegationModelRequest}.
  * @param enabled - Whether this tool instance permits model-facing selection.
  * @param policy - Current Host allowlist; omission permits only the current parent route.
- * @param parentOptions - Current parent route used when the Host setting is disabled or absent.
+ * @param parentSelection - Current parent route used when the Host setting is disabled or absent.
  * @returns Child Agent options, preserving omission when no layer contributes one.
  * @throws {SubagentError} `MODEL_SELECTION_DISABLED` when this tool instance
  *   forbids selection, or `MODEL_ROUTE_NOT_ALLOWED` when the allowlist excludes the route.
@@ -129,7 +129,7 @@ export function requestedAgentOptions(
   request: DelegationModelRequest,
   enabled: boolean,
   policy: ModelSelectionPolicy | undefined,
-  parentOptions: AgentOptions,
+  parentSelection: Readonly<ModelSelection> | undefined,
 ): AgentOptions | undefined {
   if (!hasDelegationModelRequest(request)) return configured
   if (!enabled) {
@@ -141,7 +141,7 @@ export function requestedAgentOptions(
       : 'child LLM `reasoning_effort` requires both `provider` and `model`; supply both or omit all three fields.') + ROUTE_DISCOVERY_HINT])
   }
 
-  assertAllowedModelSelection(policy, parentOptions, { provider: request.provider, model: request.model })
+  assertAllowedModelSelection(policy, parentSelection, { provider: request.provider, model: request.model })
   return {
     ...configured,
     provider: request.provider,
@@ -154,18 +154,18 @@ export function requestedAgentOptions(
 /**
  * Enforce Host authorization for a complete, explicitly selected child route.
  * @param policy - Current Host allowlist; omission permits only the current parent route.
- * @param parentOptions - Current parent route used when the Host setting is disabled or absent.
+ * @param parentSelection - Current parent route used when the Host setting is disabled or absent.
  * @param route - Validated provider/model pair from the tool call.
  * @throws {SubagentError} `MODEL_ROUTE_NOT_ALLOWED` when the allowlist excludes the route.
  */
 export function assertAllowedModelSelection(
   policy: ModelSelectionPolicy | undefined,
-  parentOptions: AgentOptions,
+  parentSelection: Readonly<ModelSelection> | undefined,
   route: AllowedModelRoute,
 ): void {
   const { provider, model } = route
   const allowed = policy === undefined
-    ? provider === parentOptions.provider && model === parentOptions.model
+    ? provider === parentSelection?.provider && model === parentSelection.model
     : policy.routes.some(route => route.provider === provider && route.model === model)
   if (allowed) return
   throw new SubagentError(`child LLM route "${provider}/${model}" is not allowed by the current subagent model selection setting`
@@ -191,31 +191,30 @@ export function hasConfiguredLlmSelection(options: AgentOptions | undefined): bo
  * created. The LLM runtime owns provider lookup, exact-model metadata, effort
  * validation, and adapter defaults.
  * @param llm - Live LLM runtime.
- * @param parentOptions - Current parent values whose compatible fields the child inherits.
+ * @param parentSelection - Current parent selection, if any, for inherited route fields and effort.
  * @param requested - Per-child options after request/config merging.
  * @param signal - Tool-call cancellation signal.
  * @param inheritParentReasoningEffort - Whether an omitted effort may inherit from the parent route; false for explicit model selection.
  */
 export async function preflightChildLlmRoute(
   llm: LlmRuntime,
-  parentOptions: AgentOptions,
+  parentSelection: Readonly<ModelSelection> | undefined,
   requested: AgentOptions | undefined,
   signal: AbortSignal,
   inheritParentReasoningEffort = true,
-) {
-  const route = effectiveChildLlmRoute(parentOptions, requested, inheritParentReasoningEffort)
-  await llm.resolveCallConfig(route, signal)
-  return route
-}
-
-export function effectiveChildLlmRoute(
-  parentOptions: AgentOptions, requested: AgentOptions | undefined, inheritParentReasoningEffort: boolean,
-) {
-  const { provider, model, reasoningEffort } = dshMergeChildRoute(
-    parentOptions, requested, inheritParentReasoningEffort, inheritParentReasoningEffort ? 1 : 2,
-  )
-  if (provider === undefined || model === undefined) {
+): Promise<void> {
+  const route = dshMergeChildRoute(
+    (parentSelection ?? {}) as AgentOptions,
+    requested,
+    inheritParentReasoningEffort,
+    inheritParentReasoningEffort ? 1 : 2,
+  ) as { provider?: string; model?: string; reasoningEffort?: ReasoningEffortId }
+  if (route.provider === undefined || route.model === undefined) {
     throw new ToolContextUnavailableError('cannot select child LLM values without an effective provider and model')
   }
-  return { provider, model, ...reasoningEffort === undefined ? {} : { reasoningEffort } }
+  await llm.resolveCallConfig({
+    provider: route.provider,
+    model: route.model,
+    ...route.reasoningEffort === undefined ? {} : { reasoningEffort: route.reasoningEffort },
+  }, signal)
 }

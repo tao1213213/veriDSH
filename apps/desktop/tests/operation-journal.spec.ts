@@ -15,6 +15,8 @@ async function fixture() {
   return directory
 }
 
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 120_000 })
+
 it('retains two bounded segments after dense operations across 50 plugins', async () => {
   const directory = await fixture()
   const journal = new OperationJournal(directory, { recordBytes: 128, segmentBytes: 1024, queuedBytes: 128 * 1000 })

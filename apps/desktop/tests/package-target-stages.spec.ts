@@ -80,7 +80,7 @@ it.each([
     const invocation = parseDesktopPackageInvocation([target, ...(mode === undefined ? [] : [mode])], platform, host)
     await packageTarget(invocation, environment, run)
     const native = `run build:native --arch ${arch}`
-    const workspace = mode === '--unsigned' ? 'run build --profile local' : 'run build:official'
+    const workspace = 'run build --profile local --serial'
     expect(stages.filter(stage => stage.startsWith('run build'))).toEqual([workspace, native])
     expect(run.run.mock.calls.filter(([, , , options]) => options.env.DSH_SKIP_CUA_HELPER_BUILD === '1')
       .map(([stage]) => stage)).toEqual([workspace])
@@ -242,7 +242,7 @@ it('initializes shared storage only after acquiring the preflight stage lock', a
   await packageTarget(parseDesktopPackageInvocation(['win-x64'], 'win32', 'x64'), environment, run)
 })
 
-it.each(['preflight:windows-signing', 'run build:official', 'run build:native --arch x64', buildHelper('x64'), buildCaptureHelper('x64'), 'run sign:primary-runtime', 'run prepare:dsh --defer-runtime-smoke', 'run sign:primary-runtime --dsh',
+it.each(['preflight:windows-signing', 'run build --profile local --serial', 'run build:native --arch x64', buildHelper('x64'), buildCaptureHelper('x64'), 'run sign:primary-runtime', 'run prepare:dsh --defer-runtime-smoke', 'run sign:primary-runtime --dsh',
   'exec tsx scripts/smoke-packaged-runtime.ts',
   'exec electron-builder --config electron-builder.config.mjs --win --x64 --publish never'])
 ('never continues or records a release after %s fails', async (failure) => {

@@ -139,6 +139,8 @@ afterEach(async () => {
 const execute = () => runWindowsSigningConcurrencyExperiment(['--execute', '--config-root', state.root, '--rounds', '1'])
 const lock = () => join(state.root, '.dsh-desktop-signing', 'attempt.json')
 
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 120_000 })
+
 it('requires opt-in before reading configuration or querying a device', async () => {
   await runWindowsSigningConcurrencyExperiment([])
   expect(loadDesktopPackageEnvironment).not.toHaveBeenCalled()

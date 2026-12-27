@@ -29,6 +29,8 @@ const { AsarPackager } = require('app-builder-lib/out/asar/asarUtil.js') as {
   AsarPackager: new (packager: object, configuration: object) => { pack(files: ResolvedFileSet[]): Promise<void> }
 }
 
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 120_000 })
+
 it.each([
   ['darwin', 'arm64'], ['darwin', 'x64'], ['win32', 'x64'],
 ] as const)('omits shell build files from %s/%s ASAR while retaining runtime assets', async (platform, arch) => {

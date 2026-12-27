@@ -39,7 +39,7 @@ export interface SubagentSettledMessageSource {
   readonly senderSessionId: SessionId
 }
 
-declare module '@deepseek-ai/dsh-llm' {
+declare module '@deepseek-ai/dsh-llm/types' {
   interface MessageSourceMap {
     'agent-message': AgentMessageSource
     'subagent-settled': SubagentSettledMessageSource
@@ -163,8 +163,6 @@ export function createSettlementMessage(
         : closing === 0
           ? [{ type: 'text' as const, text: 'It left no closing message.' }]
           : [{ type: 'text' as const, text: 'Its closing message:' }, ...closingText],
-      ...terminal.structured !== undefined
-        ? [{ type: 'text' as const, text: `Structured result: ${JSON.stringify(terminal.structured)}` }] : [],
       ...terminal.diagnostic !== undefined
         ? [{ type: 'text' as const, text: terminal.diagnostic }] : [],
     ],

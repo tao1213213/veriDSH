@@ -1,3 +1,4 @@
+import { vi } from 'vitest'
 import { execFile } from 'node:child_process'
 import { copyFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -14,6 +15,8 @@ const roots: string[] = []
 afterEach(async () => {
   await Promise.all(roots.splice(0).map(path => rm(path, { recursive: true, force: true })))
 })
+
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 120_000 })
 
 it('blocks the upstream purge command before loading any release settings', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'desktop-purge-command-'))

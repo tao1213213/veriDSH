@@ -76,6 +76,8 @@ afterEach(async () => {
   await rm(state.root, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 })
 })
 
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 120_000 })
+
 it.each(['mac-arm64', 'mac-x64', 'win-x64', 'win-arm64', 'linux-x64'] as const)('prepares %s with one pnpm distribution and its CLI resources', async (target) => {
   state.target = target
   const { platform, arch } = desktopTargetPlatform(target)

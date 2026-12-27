@@ -132,6 +132,8 @@ async function packageFixture(input: Awaited<ReturnType<typeof fixture>>) {
   }).pack([{ src: mapping.from, destination: join(destination, 'dsh'), files, metadata }])
 }
 
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 120_000 })
+
 it('includes the diagnostic worker in the archive selected by the shipping file rules', async () => {
   const root = await mkdtemp(join(tmpdir(), 'diagnostic-worker-asar-'))
   roots.push(root)

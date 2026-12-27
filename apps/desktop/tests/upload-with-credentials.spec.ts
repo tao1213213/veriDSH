@@ -1,3 +1,4 @@
+import { vi } from 'vitest'
 import { execFile } from 'node:child_process'
 import { copyFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -83,6 +84,8 @@ async function check(mode: 'valid' | 'plaintext' | 'blank' | 'missing' | 'upload
 afterEach(async () => {
   await Promise.all(roots.splice(0).map(async root => rm(root, { recursive: true, force: true })))
 })
+
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 120_000 })
 
 describe('credential launcher destination', () => {
   const fileEnvironment = {

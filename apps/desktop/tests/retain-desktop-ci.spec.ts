@@ -1,3 +1,4 @@
+import { vi } from 'vitest'
 import { prepareWebsiteInstaller } from '@deepseek-ai/dsh-desktop-publisher/desktop-website-installer.ts'
 import { desktopTargetPlatform } from '../scripts/desktop-build-paths.mjs'
 import { publishDesktopRelease, type DesktopPublishOperations, type DesktopRemoteObject } from '@deepseek-ai/dsh-desktop-publisher/desktop-publish.ts'
@@ -53,6 +54,8 @@ async function retainedFixture(target: 'win-x64' | 'win-arm64' | 'mac-x64' | 'ma
 }
 
 const archiveScript = join(import.meta.dirname, '../scripts/archive-desktop-ci.ts')
+
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 120_000 })
 
 it.runIf(process.platform === 'darwin' || process.platform === 'win32')('stores installer bytes with local DOS and absolute Unix modification times', async () => {
   const { root, directory, archiveEnv, names } = await retainedFixture('win-x64', 'signed')

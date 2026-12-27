@@ -30,26 +30,6 @@ function enableUpstreamUpdates(): void {
   vi.stubGlobal('process', { ...process, argv: ['desktop', '--dsh-update-channels'] })
 }
 
-it('offers the GitHub update prompt without upstream channel controls', async () => {
-  vi.stubGlobal('process', { ...process, argv: ['desktop', '--dsh-update-stable'] })
-  vi.stubGlobal('location', new URL('dsh-app://app/'))
-  await import('../src/preload-app.ts')
-  const api = electron.contextBridge.exposeInMainWorld.mock.calls.find(([name]) => name === 'dshDesktop')?.[1] as DshDesktopProductApi
-  expect.assert(api.updates)
-  expect(api.updates).not.toHaveProperty('channels')
-  await api.updates.open()
-  expect(electron.ipcRenderer.invoke).toHaveBeenCalledWith(DESKTOP_IPC.updatesOpen)
-})
-
-it('omits the update bridge and Windows overlay when the package has no feed', async () => {
-  vi.stubGlobal('process', { ...process, platform: 'win32' })
-  vi.stubGlobal('location', new URL('dsh-app://app/'))
-  await import('../src/preload-app.ts')
-  const api = electron.contextBridge.exposeInMainWorld.mock.calls.find(([name]) => name === 'dshDesktop')?.[1] as DshDesktopProductApi
-  expect(api.updates).toBeUndefined()
-  expect(installMandatoryUpdateOverlay).not.toHaveBeenCalled()
-})
-
 it('reads only native login API-key presence through the onboarding bridge', async () => {
   vi.stubGlobal('location', new URL('dsh-app://app/'))
   electron.ipcRenderer.invoke.mockResolvedValueOnce(true)

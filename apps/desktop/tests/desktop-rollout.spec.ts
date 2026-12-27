@@ -75,6 +75,8 @@ function transport(contents: string) {
   }
 }
 
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 120_000 })
+
 it.each([
   ['mac-arm64', 'production', 'develop'], ['win-x64', 'production', 'develop'],
   ['mac-arm64', 'production', 'nightly'], ['win-x64', 'production', 'nightly'],

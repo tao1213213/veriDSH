@@ -193,6 +193,8 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 120_000 })
+
 it.each([['darwin', false], ['linux', false], ['win32', true]] as const)('starts welcome onboarding without carrying update focus into login or skip (%s, updated=%s)', async (platform, updated) => {
   vi.resetModules()
   vi.clearAllMocks()

@@ -328,7 +328,9 @@ async function main(): Promise<void> {
   if (invocation.skipNotarization) {
     process.stdout.write('veriDSH: Developer ID signing without Apple notarization. Gatekeeper may block downloaded copies.\n')
   }
-  const environment = invocation.unsigned
+  // Windows unsigned builds still read the target dotenv for their mandatory-policy origin;
+  // other platforms' unsigned builds use local defaults without reading dotenv files.
+  const environment = (target.platform !== 'win32' && invocation.unsigned)
     ? localUnsignedPackageEnvironment()
     : loadDesktopPackageEnvironment(target.platform, process.env, APP_ROOT, {
       unsigned: invocation.unsigned, prepareOnly: invocation.prepareOnly,
@@ -461,7 +463,8 @@ export async function packageTarget(
     })
   }
   // Desktop consumes target-specific helpers, not the build host's source helper.
-  await execute(invocation.unsigned ? ['run', 'build', '--profile', 'local'] : ['run', 'build:official'],
+  // veriDSH builds the workspace serially for every signing mode (see 07acef5d13).
+  await execute(['run', 'build', '--profile', 'local', '--serial'],
     { ...buildEnv, DSH_SKIP_CUA_HELPER_BUILD: '1' }, REPOSITORY_ROOT)
   if (target.platform === 'darwin' || target.platform === 'win32') await execute(['run', 'build:native', '--arch', target.arch], buildEnv)
   let preparationFailure: { error: unknown } | undefined

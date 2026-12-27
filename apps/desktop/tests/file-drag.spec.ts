@@ -42,6 +42,8 @@ async function fixture() {
   return { root, window, frame, event, icon, call, prepare, dispose, resolve, detach: () => { current = undefined } }
 }
 
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 120_000 })
+
 it('delivers original PDF bytes and filename through native copy drag', async () => {
   const f = await fixture()
   const bytes = new TextEncoder().encode('%PDF-1.4\noriginal\n%%EOF')

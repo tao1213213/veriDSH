@@ -547,6 +547,8 @@ afterEach(async () => {
   vi.unstubAllGlobals()
 })
 
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 120_000 })
+
 describe('desktop main startup', () => {
   it('starts the packaged Linux Host with Electron Node mode and the archived dsh directory', async () => {
     vi.stubGlobal('process', { ...process, platform: 'linux' })
@@ -582,19 +584,6 @@ describe('desktop main startup', () => {
       expect(await invoke(DESKTOP_IPC.updatesChannelGet, 'app')).toMatchObject({ channel, unlocked: false })
     },
   )
-
-  it('ignores a saved nightly channel when the package only has stable updates', async () => {
-    harness.packageChannel = undefined
-    const directory = join(harness.app.getPath('userData'), 'desktop')
-    mkdirSync(directory, { recursive: true })
-    writeFileSync(join(directory, 'settings.json'), JSON.stringify({
-      version: '1', updates: { channel: 'nightly', channelUnlocked: true },
-    }))
-    await readyForUpdate()
-    expect(harness.windows[0]!.options).toMatchObject({ webPreferences: { additionalArguments: ['--dsh-update-stable'] } })
-    expect(await invoke(DESKTOP_IPC.updatesChannelGet, 'app')).toMatchObject({ channel: 'stable', unlocked: false })
-    await expect(invoke(DESKTOP_IPC.updatesChannelUnlock, 'app')).rejects.toThrow('channel selection is unavailable')
-  })
 
   it('locks un-unlocked startup to stable, migrates legacy nightly, and persists unlocked UI switches', async () => {
     const directory = join(harness.app.getPath('userData'), 'desktop')

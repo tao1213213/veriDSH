@@ -1,4 +1,3 @@
-import { dshApprovalQuestion, dshApprovalDispatch, dshApprovalAnswer } from '@deepseek-ai/cordis'
 /**
  * Service Definition for the approval capability seam, covering requests, cancellation, audit, and per-session policy. Missing
  * answerers fail closed; grants apply only to the requested action.
@@ -6,13 +5,14 @@ import { dshApprovalQuestion, dshApprovalDispatch, dshApprovalAnswer } from '@de
  */
 
 import { randomUUID } from 'node:crypto'
+import { dshApprovalQuestion, dshApprovalDispatch, dshApprovalAnswer } from '@deepseek-ai/cordis'
 import { Context, Service } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { z as zod } from 'zod'
-import type { Agent } from '@deepseek-ai/dsh-agent'
+import { emitAgentEvent, type Agent, type AgentPauseId } from '@deepseek-ai/dsh-agent'
 import { createUserMessage, type ToolCallId } from '@deepseek-ai/dsh-llm'
 import type { ContextFormed } from '@deepseek-ai/dsh-llm'
-declare module '@deepseek-ai/dsh-llm' {
+declare module '@deepseek-ai/dsh-llm/types' {
   interface MessageSourceMap {
     'user-approval': { kind: 'user-approval' } & ContextFormed
   }
@@ -303,45 +303,54 @@ export class ApprovalService extends Service {
     if (route === 1) return 'cancelled'
     if (route === 2) return 'rejected'
     if (route === 3) return 'unavailable'
-    // Enter the promise chain BEFORE dispatching: a listener that throws
-    // SYNCHRONOUSLY (before its first await) must land in the same rejection
-    // path as an async one — `Promise.resolve(call())` would let it escape
-    // the containment into the caller.
-    const answer: Promise<ApprovalOutcome> = Promise.resolve().then(
-      () => {
-        // A callback must enter the same agent scope as the logged question.
-        const live = dshApprovalDispatch(signal?.aborted === true,
-          signal?.aborted !== true && this.effectivePolicy(session) === 'never', req.agent === subject)
-        if (live === 1) return 'cancelled' as const
-        if (live === 2) return 'rejected' as const
-        if (live !== 0) return 'unavailable' as const
-        return this.ctx.waterfall(
-          scopeTarget(subject, subject), 'approval/request', req,
-          () => Promise.resolve<ApprovalOutcome>('unavailable'),
-        )
-      },
-    ).then(
-      // Normalize a rogue (non-vocabulary) answerer return to the fail-closed
-      // outcome instead of leaking it into callers' closed-union switches.
-      dshApprovalAnswer,
-      // A throwing answerer must fail the QUESTION closed, not the caller's
-      // tool call open — the seam contains its callbacks.
-      () => 'unavailable',
-    )
-    if (signal === undefined) return answer
-    return await new Promise<ApprovalOutcome>((resolve) => {
-      const onAbort = () => {
-        signal.removeEventListener('abort', onAbort)
-        resolve('cancelled')
-      }
-      signal.addEventListener('abort', onAbort, { once: true })
-      void answer.then((outcome) => {
-        signal.removeEventListener('abort', onAbort)
-        // After an abort won the race this resolve is a settled-promise no-op:
-        // the late answer is discarded by construction.
-        resolve(outcome)
+    const pauseId = brandString<AgentPauseId>(randomUUID())
+    emitAgentEvent(this.ctx, req.agent, 'agent/paused', { id: pauseId })
+    try {
+      // Enter the promise chain BEFORE dispatching: a listener that throws
+      // SYNCHRONOUSLY (before its first await) must land in the same rejection
+      // path as an async one — `Promise.resolve(call())` would let it escape
+      // the containment into the caller.
+      const answer: Promise<ApprovalOutcome> = Promise.resolve().then(
+        () => {
+          // A callback must enter the same agent scope as the logged question.
+          const live = dshApprovalDispatch(signal?.aborted === true,
+            signal?.aborted !== true && this.effectivePolicy(session) === 'never', req.agent === subject)
+          if (live === 1) return 'cancelled' as const
+          if (live === 2) return 'rejected' as const
+          if (live !== 0) return 'unavailable' as const
+          return this.ctx.waterfall(
+            scopeTarget(subject, subject), 'approval/request', req,
+            () => Promise.resolve<ApprovalOutcome>('unavailable'),
+          )
+        },
+      ).then(
+        // Normalize a rogue (non-vocabulary) answerer return to the fail-closed
+        // outcome instead of leaking it into callers' closed-union switches.
+        dshApprovalAnswer,
+        // A throwing answerer must fail the QUESTION closed, not the caller's
+        // tool call open — the seam contains its callbacks.
+        () => 'unavailable',
+      )
+      if (signal === undefined) return await answer
+      return await new Promise<ApprovalOutcome>((resolve) => {
+        const onAbort = () => {
+          signal.removeEventListener('abort', onAbort)
+          resolve('cancelled')
+        }
+        signal.addEventListener('abort', onAbort, { once: true })
+        void answer.then((outcome) => {
+          signal.removeEventListener('abort', onAbort)
+          // After an abort won the race this resolve is a settled-promise no-op:
+          // the late answer is discarded by construction.
+          resolve(outcome)
+        })
       })
-    })
+    } finally {
+      emitAgentEvent(this.ctx, req.agent, 'agent/resumed', {
+        id: pauseId,
+        ...(signal?.aborted ? { cancelled: true } : {}),
+      })
+    }
   }
 }
 

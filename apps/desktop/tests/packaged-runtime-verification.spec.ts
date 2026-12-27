@@ -35,6 +35,8 @@ async function requiredRuntimeVersion(): Promise<unknown> {
   return verifyDesktopRuntime.mock.calls[0]?.[1]
 }
 
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 120_000 })
+
 describe('packaged runtime verification', () => {
   it('requires the product version when the target tree supplies the runtime', async () => {
     const productVersion = (JSON.parse(

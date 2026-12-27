@@ -13,6 +13,7 @@ import { randomBytes } from 'node:crypto'
 import { rename, rm } from 'node:fs/promises'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { SessionDeletionReservation } from '@deepseek-ai/dsh-session-persistence'
+import type { Activity } from '@deepseek-ai/cordis'
 import type { SessionWriteLease } from './lease.ts'
 
 /**
@@ -37,8 +38,9 @@ export interface JsonlDeletionOwner {
    * Drop the in-process write claim and release the held kernel lock.
    * @param id - the reserved session.
    * @param lease - the held kernel lock, absent for a session with no directory.
+   * @param claim - the reserved session lane claim.
    */
-  endReservation(id: SessionId, lease: SessionWriteLease | undefined): Promise<void>
+  endReservation(id: SessionId, lease: SessionWriteLease | undefined, claim: Activity): Promise<void>
   /**
    * Forget every cached read of a deleted session directory and report the
    * deletion through `session-persistence/flush`.
@@ -65,12 +67,14 @@ export class JsonlSessionDeletionReservation implements SessionDeletionReservati
    * @param id - the reserved session.
    * @param dir - the session directory, absent when the session has no stored history.
    * @param lease - the held kernel lock for `dir`.
+   * @param claim - the reserved session lane claim.
    */
   constructor(
     private readonly owner: JsonlDeletionOwner,
     private readonly id: SessionId,
     private readonly dir: string | undefined,
     private readonly lease: SessionWriteLease | undefined,
+    private readonly claim: Activity,
   ) {}
 
   /**
@@ -91,7 +95,7 @@ export class JsonlSessionDeletionReservation implements SessionDeletionReservati
     const dir = this.dir
     if (dir === undefined) {
       this.state = 'deleted'
-      await this.owner.endReservation(this.id, this.lease)
+      await this.owner.endReservation(this.id, this.lease, this.claim)
       return
     }
     const residue = `${dir}${DELETION_RESIDUE_INFIX}${randomBytes(6).toString('hex')}`
@@ -99,7 +103,7 @@ export class JsonlSessionDeletionReservation implements SessionDeletionReservati
     await rename(dir, residue)
     this.state = 'deleted'
     this.owner.forgetDeleted(this.id, dir)
-    await this.owner.endReservation(this.id, this.lease)
+    await this.owner.endReservation(this.id, this.lease, this.claim)
     try {
       await rm(residue, { recursive: true, force: true })
     } catch (error: unknown) {
@@ -124,7 +128,7 @@ export class JsonlSessionDeletionReservation implements SessionDeletionReservati
     }
     if (this.state !== 'held') return
     this.state = 'released'
-    await this.owner.endReservation(this.id, this.lease)
+    await this.owner.endReservation(this.id, this.lease, this.claim)
   }
 
   /**

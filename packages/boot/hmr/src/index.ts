@@ -215,7 +215,7 @@ class ReloadModules {
 
 /** Hot reload service with Cordis-compatible module configuration and events. */
 @Inject('loader')
-@Inject('timer')
+@Inject('std:timer')
 class Hmr extends Service {
   private replacement:PackageReplacement|undefined
   private retryPackageFiles=false

@@ -4246,3 +4246,69 @@ describe('route-priced image pressure', () => {
     expect(summaryEvent?.data.shadowedTokenCount).toBe(shadowedHeuristic)
   })
 })
+
+describe('verified compaction invariants (A6)', () => {
+  const LIMITS = { thresholdChars: 200, headChars: 60, tailChars: 40 }
+  function refusing(
+    refusals: Array<SummaryRefusal | undefined>,
+    config: BasicCompactionConfig = {},
+  ): { ctx: Context; compact: RefusingCompactionEngine } {
+    const ctx = createContext(100_000)
+    onTestFinished(() => ctx.fiber.dispose())
+    new ToolResultPruner(ctx, {})
+    const compact = new RefusingCompactionEngine(ctx, {
+      headroomTokens: 0, maxTokens: 8192, auto: false, quoteTokens: 3_200, summaryToolResultLimits: LIMITS, ...config,
+    })
+    compact.refusals = refusals
+    return { ctx, compact }
+  }
+
+  it('keeps a trimmed recent quote checkpoint reducing the shadowed span', async () => {
+    const { ctx, compact } = refusing([], { quoteTokens: 100_000 })
+    const session = await toolConversation(ctx)
+    const before = ctx.tokenMeter.measure(session).totalTokens
+    const nodes = [...session.surface.nodes]
+
+    const result = await compact.compactRegion(nodes[0]!, nodes.at(-1)!, agent(session, MODEL), SIGNAL)
+
+    expect(result.shadowedSeqs).toEqual(nodes)
+    // The checkpoint stayed below the shadowed span: the surface shrank.
+    expect(ctx.tokenMeter.measure(session).totalTokens).toBeLessThan(before)
+    expect(checkpointText(session).length).toBeGreaterThan(0)
+  })
+
+  it('rejects a summary that cannot shrink the span and leaves the surface intact', async () => {
+    const { ctx, compact } = refusing([], { quoteTokens: 0 })
+    const session = await toolConversation(ctx)
+    const nodes = [...session.surface.nodes]
+    compact.summary = [{ type: 'text', text: 'X'.repeat(60_000) }]
+
+    await expect(compact.compactRegion(nodes[0]!, nodes.at(-1)!, agent(session, MODEL), SIGNAL))
+      .rejects.toThrow('summary is not smaller than the shadowed content')
+
+    expect([...session.surface.nodes]).toEqual(nodes)
+    const end = session.snapshotEvents().findLast(event => event.type === 'compaction/end')
+    expect(end?.data.error).toBeDefined()
+  })
+
+  it('keeps original history and commits after an input-limit summary retry', async () => {
+    const { ctx, compact } = refusing([share(0.5), share(0.5)])
+    const session = await toolConversation(ctx)
+    const nodes = [...session.surface.nodes]
+    const beforeEvents = session.snapshotEvents().map(event => event.seq)
+    const beforeTokens = ctx.tokenMeter.measure(session).totalTokens
+
+    const result = await compact.compactRegion(nodes[0]!, nodes.at(-1)!, agent(session, MODEL), SIGNAL)
+
+    expect(result.shadowedSeqs).toEqual(nodes)
+    expect(compact.calls.length).toBe(3)
+    expect(sessionMessages(compact.calls[2]!.input).length)
+      .toBeLessThan(sessionMessages(compact.calls[0]!.input).length)
+    // Original log events remain intact; the checkpoint is an appended replacement.
+    const seqs = new Set(session.snapshotEvents().map(event => event.seq))
+    for (const seq of beforeEvents) expect(seqs.has(seq)).toBe(true)
+    const end = session.snapshotEvents().findLast(event => event.type === 'compaction/end')
+    expect(end?.data.error).toBeUndefined()
+    expect(ctx.tokenMeter.measure(session).totalTokens).toBeLessThan(beforeTokens)
+  })
+})

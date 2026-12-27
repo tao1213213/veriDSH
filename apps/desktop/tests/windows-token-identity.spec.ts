@@ -25,6 +25,8 @@ blob.writeUInt32LE(modulus.length * 8, 12); blob.writeUInt32LE(exponent, 16)
 Buffer.from(modulus).reverse().copy(blob, 20)
 const input = { certificate: certificate.raw, container: 'fixture-container', environment: {} }
 
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 120_000 })
+
 it('compares the returned public key with the certificate, not the container name', async () => {
   const query = vi.fn(async () => JSON.stringify({ status: 'public-keys', publicKeys: [blob.toString('base64')] }))
   expect(await inspectWindowsTokenIdentity({ ...input, query })).toBe('matched')

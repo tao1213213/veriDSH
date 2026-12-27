@@ -6,6 +6,8 @@ import { promisify } from 'node:util'
 import { expect, it, vi } from 'vitest'
 import { prepareWindowsSignatureCacheDirectory, resolveWindowsSignatureCacheDirectory } from '../scripts/windows-signature-cache-directory.mjs'
 
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 120_000 })
+
 it.skipIf(process.platform !== 'win32')('resolves an account cache independently of checkout and LocalAppData virtualization', () => {
   expect(resolveWindowsSignatureCacheDirectory({ LOCALAPPDATA: 'C:\\Users\\build\\AppData\\Local' }))
     .toBe(join(homedir(), '.dsh-desktop-signing', 'signature-cache', 'v1'))

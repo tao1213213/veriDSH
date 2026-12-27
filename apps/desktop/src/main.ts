@@ -1801,7 +1801,8 @@ async function main(): Promise<void> {
   })
 
   mainWindow = createMainWindow()
-  const policyInput = app.isPackaged && 'dshMandatoryUpdatePolicy' in manifest ? manifest.dshMandatoryUpdatePolicy : undefined
+  const policyInput = app.isPackaged && typeof manifest === 'object' && manifest !== null
+    && 'dshMandatoryUpdatePolicy' in manifest ? manifest.dshMandatoryUpdatePolicy : undefined
   const policyConfig = resolveDesktopPolicyConfig(policyInput, !app.isPackaged)
   if (policyConfig !== undefined) {
     if (policyConfig.authentication === 'feishu-test') {

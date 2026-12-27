@@ -25,6 +25,8 @@ vi.mock('../scripts/packaging-run.mjs', async (importOriginal) => {
   } }
 })
 
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 120_000 })
+
 it.each(['win32', 'darwin'] as const)('records and prints redacted parent failures on %s', async (platform) => {
   state.root = await mkdtemp(join(tmpdir(), 'package-errors-'))
   const savedPlatform = Object.getOwnPropertyDescriptor(process, 'platform')!

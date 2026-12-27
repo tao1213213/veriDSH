@@ -2,14 +2,17 @@ import { dshChildAdmission, dshDescriptorAdmission } from '@deepseek-ai/cordis'
 /**
  * Records versioned child identity before publication. Persist explicit fields only. Cold resume requires
  * the live tree root and honors the header depth and historical composition. Current model choice comes
- * from selection events. Activation budgets and output schemas do not carry over.
+ * from selection events. On resume, the route supplies its default output budget.
  * @see [Subagent](../../../../docs/subsystems/subagent.md)
  * @module @deepseek-ai/dsh-subagent/descriptor
  */
 
+import { z } from 'zod'
+import { brandString } from '@deepseek-ai/dsh-brand'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import type { ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import type { ToolRestriction } from '@deepseek-ai/dsh-tools'
+import { SubagentError } from './error.ts'
 
 declare module '@deepseek-ai/dsh-session/types' {
   interface SessionEventMap {
@@ -82,145 +85,66 @@ export type SubagentDescriptorData =
 /** Continuable identity fields before the writer stamps their format version. */
 export type ContinuableSubagentDescriptorInput = Pick<ContinuableSubagentDescriptorData, 'mode' | 'provider' | 'label'>
 
-const DESCRIPTOR_BASE_KEYS = [
-  'version',
-  'mode',
-  'provider',
-  'label',
-] as const
-const ONE_SHOT_DESCRIPTOR_KEYS = new Set(DESCRIPTOR_BASE_KEYS)
-const CONTINUABLE_DESCRIPTOR_KEYS = new Set([
-  ...DESCRIPTOR_BASE_KEYS,
-  'agentProvider',
-  'agentModel',
-  'agentReasoningEffort',
-  'persona',
-  'toolFilter',
+const toolFilterSchema = z.strictObject({
+  allow: z.array(z.string()).exactOptional(),
+  deny: z.array(z.string()).exactOptional(),
+}).refine(filter => filter.allow !== undefined || filter.deny !== undefined)
+
+const descriptorSchema = z.discriminatedUnion('mode', [
+  z.strictObject({
+    version: z.literal(SUBAGENT_DESCRIPTOR_VERSION),
+    mode: z.literal('one-shot'),
+    provider: z.string(),
+    label: z.string().exactOptional(),
+  }),
+  z.strictObject({
+    version: z.literal(SUBAGENT_DESCRIPTOR_VERSION),
+    mode: z.literal('continuable'),
+    provider: z.string(),
+    label: z.string(),
+    agentProvider: z.string().exactOptional(),
+    agentModel: z.string().exactOptional(),
+    agentReasoningEffort: z.string().transform(brandString<ReasoningEffortId>).exactOptional(),
+    persona: z.string().exactOptional(),
+    toolFilter: toolFilterSchema.exactOptional(),
+  }),
 ])
-const TOOL_FILTER_KEYS = new Set(['allow', 'deny'])
 
-/** Whether a persisted JSON value is an object record. */
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
+/** Unknown fields take priority over malformed values within the same object. */
+function descriptorProblem(issues: readonly z.core.$ZodIssue[]): string {
+  const first = issues.reduce((earlier, issue) => {
+    if (issue.code === 'unrecognized_keys' && (!issue.path.length || earlier.path[0] === 'toolFilter')) return issue
+    return earlier
+  })
+  const [field, key] = first.path
+  if (first.code === 'unrecognized_keys') return `${String(field ?? 'payload')} has unknown field "${first.keys[0]}"`
+  if (field === 'mode') return 'mode must be "one-shot" or "continuable"'
+  if (field !== 'toolFilter') return `${String(field)} must be a string`
+  if (key !== undefined) return `toolFilter.${String(key)} must be an array of strings`
+  return first.code === 'custom' ? 'toolFilter must declare allow and/or deny' : 'toolFilter must be an object'
 }
 
-/** Reject fields outside one versioned record's declared schema. */
-function assertKnownKeys(value: Record<string, unknown>, keys: ReadonlySet<string>, path: string): void {
-  const unknown = Object.keys(value).find(key => !keys.has(key))
-  if (unknown !== undefined) {
-    throw new Error(`persisted subagent descriptor ${path} has unknown field "${unknown}"`)
-  }
-}
-
-/** Read one optional string field from a persisted descriptor record. */
-function optionalString(value: Record<string, unknown>, key: string): string | undefined {
-  if (!Object.hasOwn(value, key)) return undefined
-  const field = value[key]
-  if (typeof field !== 'string') {
-    throw new Error(`persisted subagent descriptor ${key} must be a string`)
-  }
-  return field
-}
-
-/** Read one optional string-array field from a persisted tool restriction. */
-function optionalStringArray(value: Record<string, unknown>, key: string): string[] | undefined {
-  if (!Object.hasOwn(value, key)) return undefined
-  const field = value[key]
-  if (!Array.isArray(field)) {
-    throw new Error(`persisted subagent descriptor toolFilter.${key} must be an array of strings`)
-  }
-  const items: unknown[] = field
-  if (items.some(item => typeof item !== 'string')) {
-    throw new Error(`persisted subagent descriptor toolFilter.${key} must be an array of strings`)
-  }
-  return items as string[]
-}
-
-/** Validate and reconstruct a persisted tool restriction. */
-function parseToolFilter(value: unknown): ToolRestriction {
-  if (!isRecord(value)) {
-    throw new Error('persisted subagent descriptor toolFilter must be an object')
-  }
-  assertKnownKeys(value, TOOL_FILTER_KEYS, 'toolFilter')
-  const allow = optionalStringArray(value, 'allow')
-  const deny = optionalStringArray(value, 'deny')
-  if (allow === undefined && deny === undefined) {
-    throw new Error('persisted subagent descriptor toolFilter must declare allow and/or deny')
-  }
-  return {
-    ...allow !== undefined ? { allow } : {},
-    ...deny !== undefined ? { deny } : {},
-  }
-}
-
-/** Validate one persisted descriptor payload for the current runtime. */
+/** Unsupported versions may have a different schema and must remain unclassified. */
 function parseSubagentDescriptor(value: unknown): SubagentDescriptorData | undefined {
   const admission = dshDescriptorAdmission(value)
   if (admission === 1) return undefined
-  // The native parser retains the typed reconstruction and exact diagnostic.
-  const decoded = decodeSubagentDescriptor(value)
-  if (admission !== 2 || decoded === undefined) throw new Error('invalid persisted subagent descriptor')
-  return decoded
-}
-
-function decodeSubagentDescriptor(value: unknown): SubagentDescriptorData | undefined {
-  if (!isRecord(value)) {
-    throw new Error('persisted subagent descriptor payload must be an object')
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    throw new SubagentError('persisted subagent descriptor payload must be an object', 'NOT_RESUMABLE')
   }
-  const version = value['version']
-  if (typeof version !== 'number') {
-    throw new Error('persisted subagent descriptor version must be a number')
+  if (!('version' in value) || typeof value.version !== 'number') {
+    throw new SubagentError('persisted subagent descriptor version must be a number', 'NOT_RESUMABLE')
   }
-  if (version !== SUBAGENT_DESCRIPTOR_VERSION) return undefined
-
-  const mode = value['mode']
-  if (mode !== 'one-shot' && mode !== 'continuable') {
-    throw new Error('persisted subagent descriptor mode must be "one-shot" or "continuable"')
+  if (value.version !== SUBAGENT_DESCRIPTOR_VERSION) return undefined
+  const result = descriptorSchema.safeParse(value)
+  if (!result.success) {
+    throw new SubagentError(`persisted subagent descriptor ${descriptorProblem(result.error.issues)}`, 'NOT_RESUMABLE')
   }
-  assertKnownKeys(
-    value,
-    mode === 'one-shot' ? ONE_SHOT_DESCRIPTOR_KEYS : CONTINUABLE_DESCRIPTOR_KEYS,
-    'payload',
-  )
-  const provider = value['provider']
-  if (typeof provider !== 'string') {
-    throw new Error('persisted subagent descriptor provider must be a string')
-  }
-  const hasLabel = mode === 'continuable' || Object.hasOwn(value, 'label')
-  const field = hasLabel ? value['label'] : undefined
-  const label = typeof field === 'string' ? field : undefined
-  if (dshChildAdmission(4, mode === 'one-shot', hasLabel, label !== undefined) !== 1) {
+  if (admission !== 2) throw new Error('invalid persisted subagent descriptor')
+  const hasLabel = result.data.mode === 'continuable' || Object.hasOwn(value, 'label')
+  if (dshChildAdmission(4, result.data.mode === 'one-shot', hasLabel, result.data.label !== undefined) !== 1) {
     throw new Error('persisted subagent descriptor label must be a string')
   }
-  if (mode === 'one-shot') {
-    return {
-      version: SUBAGENT_DESCRIPTOR_VERSION,
-      mode,
-      provider,
-      ...label !== undefined ? { label } : {},
-    }
-  }
-  if (label === undefined) {
-    throw new Error('persisted subagent descriptor label must be a string')
-  }
-  const agentProvider = optionalString(value, 'agentProvider')
-  const agentModel = optionalString(value, 'agentModel')
-  const agentReasoningEffort = optionalString(value, 'agentReasoningEffort') as ReasoningEffortId | undefined
-  const persona = optionalString(value, 'persona')
-  const toolFilter = Object.hasOwn(value, 'toolFilter')
-    ? parseToolFilter(value['toolFilter'])
-    : undefined
-  return {
-    version: SUBAGENT_DESCRIPTOR_VERSION,
-    mode,
-    provider,
-    label,
-    ...agentProvider !== undefined ? { agentProvider } : {},
-    ...agentModel !== undefined ? { agentModel } : {},
-    ...agentReasoningEffort !== undefined ? { agentReasoningEffort } : {},
-    ...persona !== undefined ? { persona } : {},
-    ...toolFilter !== undefined ? { toolFilter } : {},
-  }
+  return result.data
 }
 
 /**
@@ -248,8 +172,8 @@ export function snapshotSubagentDescriptor(
  * @returns the descriptor, or `undefined` when the log has none or its
  *   version is not {@link SUBAGENT_DESCRIPTOR_VERSION} (the child cannot be
  *   classified by this runtime).
- * @throws when a current-version persisted payload does not match its complete
- *   declared schema.
+ * @throws {SubagentError} NOT_RESUMABLE for a missing or invalid version field
+ *   or a malformed current-version payload.
  */
 export function foldSubagentDescriptor(events: readonly SessionEvent[]): SubagentDescriptorData | undefined {
   const event = events.find(

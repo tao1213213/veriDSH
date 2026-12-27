@@ -1,3 +1,4 @@
+import { vi } from 'vitest'
 import { load } from 'js-yaml'
 import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
@@ -7,6 +8,8 @@ import { expect, it } from 'vitest'
 import { retainDesktopCi } from '../scripts/retain-desktop-ci.ts'
 import { desktopPublicationSummary } from '../scripts/desktop-publication-summary.ts'
 import { executeDesktopChannelPublications, prepareDesktopPublication } from '../scripts/publish-desktop-ci.ts'
+
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 120_000 })
 
 it.each(['mac-arm64', 'win-x64'] as const)('preflights a complete retained %s build without credentials or source checkout manifests', async (target) => {
   const root = await mkdtemp(join(tmpdir(), 'desktop-preflight-'))

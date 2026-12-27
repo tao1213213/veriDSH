@@ -24,7 +24,7 @@ it('authorizes only the issuing session to read the saved spill through the tool
     await ctx.plugin(LocalSpillStore, { root: join(tree, 'private'), cleanupPeriodDays: 0 })
     await ctx.plugin(ToolFs)
     await ctx.plugin(AgentLoop, {})
-    const create = (id: string) => ctx.agentLoop.create(brandString<SessionId>(id), { provider: 'mock', model: 'mock' })
+    const create = async (id: string) => (await ctx.agents.create({ sessionId: brandString<SessionId>(id), agentOptions: { provider: 'mock', model: 'mock' } })).agent
     const owner = await create('owner')
     const other = await create('other')
     const { locator } = await ctx.spillStore.saveText({

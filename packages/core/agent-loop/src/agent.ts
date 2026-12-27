@@ -20,7 +20,7 @@ import type {
   ModelSelectionProjectionState,
   InboxTarget,
   PreStepDecision,
-  RequestErrorAction,
+  RequestFinishAction,
 } from '@deepseek-ai/dsh-agent'
 import { AgentModel, agentEvents, assembleContextFor } from '@deepseek-ai/dsh-agent'
 import type { GenerateOptions, LlmCallConfig, Message, PreparedLlmCall } from '@deepseek-ai/dsh-llm'
@@ -195,6 +195,12 @@ export class ReactLoopAgent implements Agent {
 
   inject(input: UserMessage): void {
     this.send(input, 'next-step', false)
+  }
+
+  wake(): void {
+    if (!this.inbox.hasPending || this.lifetimeSignal.aborted) return
+    const pending = this.inbox.nextTurn[0] ?? this.inbox.nextStep[0]
+    this.wakeDriver(this.phase.kind !== 'idle' && this.phase.abort.signal.aborted, pending)
   }
 
   cancel(cause: AgentCancelCause, options: CancelOptions = {}): void {
@@ -579,7 +585,10 @@ export class ReactLoopAgent implements Agent {
         this,
       )
       const settleDurable = durableModel(this.ctx[Context.root].fiber._disposables,this.session)
+      let action: RequestFinishAction
+      let retrying = false
       try {
+        const startTime = Date.now()
         const stream = preparedCall?.stream(request) ?? this.loopCtx.llm.stream(request)
         signal.throwIfAborted()
         live.start()
@@ -587,9 +596,37 @@ export class ReactLoopAgent implements Agent {
           signal.throwIfAborted()
           live.push(chunk)
         }
+        const endTime = Math.max(startTime, Date.now())
         signal.throwIfAborted()
-        live.seal()
+        const finish = live.finish
+        if (finish.kind === 'error' || finish.kind === 'aborted') {
+          live.seal(finish.kind)
+          live.settle(
+            'assistant/attempt',
+            () => this.session.append('assistant/attempt', { turn, step, stream: live.stream }).seq,
+          )
+          activity.retry()
+          retrying = true
+        }
+        action = await this.dispatch.waterfall(
+          'agent/request-finish', {
+            turn,
+            step,
+            attemptId: live.attemptId,
+            config,
+            reason: finish,
+            ...live.usage === undefined ? {} : { usage: live.usage },
+            startTime,
+            endTime,
+            retryPolicy: preparedCall?.retryPolicy,
+            signal,
+          },
+          () => Promise.resolve<RequestFinishAction>(undefined),
+        )
+        signal.throwIfAborted()
+        if (finish.kind !== 'error' && finish.kind !== 'aborted') live.seal()
       } catch (error: unknown) {
+        if (retrying) activity.refuseRetry()
         if (!live.started) throw error
         live.seal(signal.aborted ? 'aborted' : 'error')
         try {
@@ -633,36 +670,27 @@ export class ReactLoopAgent implements Agent {
         throw error
       } finally {settleDurable?.(live.usage)}
       try {
-        const finish = live.finish
-        if (finish.kind === 'error' || finish.kind === 'aborted') {
-          live.settle(
-            'assistant/attempt',
-            () => this.session.append('assistant/attempt', { turn, step, stream: live.stream }).seq,
-          )
-          activity.retry()
+        if (action?.kind === 'retry') {
           try {
-            const action = await this.dispatch.waterfall(
-              'agent/request-error', {
-                turn,
-                step,
-                provider: request.provider,
-                failure: finish.failure,
-                retryPolicy: preparedCall?.retryPolicy,
-                signal,
-              },
-              () => Promise.resolve<RequestErrorAction>(undefined),
-            )
-            signal.throwIfAborted()
-            if (action?.kind !== 'retry') {
-              throw LlmError.fromFailure(finish.failure)
+            if (live.started) {
+              live.settle(
+                'assistant/attempt',
+                () => this.session.append('assistant/attempt', { turn, step, stream: live.stream }).seq,
+              )
             }
-            activity.resume()
+            signal.throwIfAborted()
+            await action.beforeResend?.()
+            signal.throwIfAborted()
+            if (retrying) activity.resume()
           } catch (error) {
-            activity.refuseRetry()
+            if (retrying) activity.refuseRetry()
             throw error
           }
           continue
         }
+        if (retrying) activity.refuseRetry()
+        const finish = live.finish
+        if (finish.kind === 'error' || finish.kind === 'aborted') throw LlmError.fromFailure(finish.failure)
 
         const message = createAssistantMessage({
           content: live.blocks(),

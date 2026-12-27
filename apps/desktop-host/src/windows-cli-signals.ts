@@ -16,6 +16,9 @@ export async function installWindowsCliSignals(): Promise<void> {
     return 0
   }, koffi.pointer(type))
   const install = kernel.func('int __stdcall SetConsoleCtrlHandler(DshCliConsoleHandler *handler, int add)')
+  // Electron/Node can start with CTRL_C ignored (SetConsoleCtrlHandler(NULL, TRUE));
+  // clear that inherited attribute so CTRL_C reaches the handler below.
+  kernel.func('int __stdcall SetConsoleCtrlHandler(void *handler, int add)')(null, 0)
   if (!install(handler, 1)) {
     koffi.unregister(handler)
     throw new Error('desktop CLI: cannot register the Windows console handler')

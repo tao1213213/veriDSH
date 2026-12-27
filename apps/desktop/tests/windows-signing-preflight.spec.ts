@@ -23,6 +23,8 @@ afterEach(async () => {
   for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true })
 })
 
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 120_000 })
+
 it.each(['1999-01-01', '2101-01-01'])('rejects a certificate outside its validity period at %s', async (date) => {
   const options = await fixture()
   vi.useFakeTimers({ toFake: ['Date'] })

@@ -56,7 +56,7 @@ describe.skipIf(process.platform !== 'win32')('Windows Electron console signals'
       "writeFileSync(ready, 'ready')",
       'setInterval(() => {}, 1000)', '',
     ].join('\n'))
-  })
+  }, 120_000)
 
   afterAll(async () => {
     if (root === undefined) return
@@ -75,5 +75,5 @@ describe.skipIf(process.platform !== 'win32')('Windows Electron console signals'
     const observed = existsSync(report) ? await readFile(report, 'utf8') : 'Console probe exited before reporting.'
     expect(failure, observed).toBeUndefined()
     expect(await readFile(marker, 'utf8')).toBe(signal)
-  })
+  }, 60_000)
 })

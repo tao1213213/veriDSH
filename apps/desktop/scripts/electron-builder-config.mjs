@@ -22,7 +22,8 @@ import {
 } from './windows-sign.mjs'
 import { resolveDesktopBuildCommit } from './desktop-build-commit.mjs'
 import { resolveDesktopBuildVersion } from './desktop-build-version.mjs'
-import { desktopArtifactOutput, desktopTargetBuildPaths, resolveDesktopBuildTarget } from './desktop-build-paths.mjs'
+import { resolveDesktopPolicyEnvironment } from './desktop-policy-environment.mjs'
+import { desktopArtifactOutput, desktopTargetBuildPaths, desktopTargetPlatform, resolveDesktopBuildTarget } from './desktop-build-paths.mjs'
 import { desktopBrand, TEMPLATE_PRODUCT } from '../src/brand.ts'
 import { resolveDesktopDistribution } from './desktop-distribution.ts'
 import { installWindowsDirectoryInstaller } from './windows-directory-installer.mjs'
@@ -49,9 +50,8 @@ export function createElectronBuilderConfig(
   hostArch = process.arch,
   preparedRuntime = undefined,
 ) {
-  const targetPlatform = env.DSH_DESKTOP_TARGET_PLATFORM
-  const resolvedPlatform = targetPlatform ?? hostPlatform
-  const resolvedArch = env.DSH_DESKTOP_TARGET_ARCH ?? hostArch
+  const target = resolveDesktopBuildTarget(env, hostPlatform, hostArch)
+  const { platform: resolvedPlatform, arch: resolvedArch } = desktopTargetPlatform(target)
   if (env.DSH_DESKTOP_UNSIGNED !== undefined && !['0', '1'].includes(env.DSH_DESKTOP_UNSIGNED)) {
     throw new Error('desktop package: DSH_DESKTOP_UNSIGNED must be 0 or 1')
   }
@@ -61,10 +61,10 @@ export function createElectronBuilderConfig(
     throw new Error('desktop package: DSH_DESKTOP_MACOS_SKIP_NOTARIZATION must be 0 or 1')
   }
   if (skipNotarization && (unsigned || resolvedPlatform !== 'darwin')) throw new Error('Skipping notarization requires a signed macOS build')
-  const packagesMacOS = targetPlatform === 'darwin' || (targetPlatform === undefined && hostPlatform === 'darwin')
+  const packagesMacOS = resolvedPlatform === 'darwin'
   const packagesWindows = resolvedPlatform === 'win32'
+  const policy = !packagesWindows && unsigned ? undefined : resolveDesktopPolicyEnvironment(env)
   const { product: productName, scheme, artifactPrefix: prefix, resources } = desktopBrand
-  const target = resolveDesktopBuildTarget(env, hostPlatform, hostArch)
   const { appId, update, metadata } = resolveDesktopDistribution(target, { unsigned, skipNotarization }, env)
   const icon = name => join(fileURLToPath(new URL('../resources/', import.meta.url)), resources, name)
   if (resolvedPlatform === 'win32') installWindowsDirectoryInstaller()
@@ -78,8 +78,7 @@ export function createElectronBuilderConfig(
   const receiverBase = `lib/native/${resolvedPlatform}-${resolvedArch}/frame-forwarding`
   const unpack = [`${receiverBase}.json`, '**/*.{node,dylib,dll,so,exe}', '**/*.so.*', '**/spawn-helper', '**/@deepseek-ai/node-addon-system-linux-x64/bin/landlock-run', '**/@vscode/ripgrep-*/bin/rg',
     `**/node_modules/@deepseek-ai/libreoffice-kit-${resolvedPlatform}-${resolvedArch}/**/*`,
-    // LaunchServices opens the Computer Use helper as an application, so every file of its bundles stays on disk.
-    // Both architectures ship: they form one notarized payload whose manifest staging verifies as a whole.
+    // LaunchServices needs the complete Computer Use application on disk for the selected architecture.
     '**/node_modules/@deepseek-ai/dsh-cua-macos/native/bin/**/*',
     // Windows starts the Computer Use helper from its publish directory, where the executable reads the
     // configuration files beside it from disk. ASAR entries are invisible to that process.
@@ -120,6 +119,7 @@ export function createElectronBuilderConfig(
       ...metadata,
       ...buildVersion === productVersion ? {} : { version: buildVersion },
       ...packaged === undefined ? {} : { dshBuildCommit: packaged.commit, dshBuildDirty: packaged.dirty },
+      ...(policy === undefined ? {} : { dshMandatoryUpdatePolicy: policy }),
     },
     productName,
     // The default copyright uses author.name; this line names the product instead.
@@ -207,6 +207,9 @@ export function createElectronBuilderConfig(
         primaryRuntimeDestination = join(context.appOutDir, 'resources', 'runtime', 'primary-runtime')
         dshDestination = join(context.appOutDir, 'resources', 'app.asar.unpacked', 'dsh')
       }
+      if (policy === undefined) return
+      const { resolveDesktopPolicyConfig } = await import('../lib/types/mandatory-update-policy.js')
+      resolveDesktopPolicyConfig(policy)
     },
     afterPack: async context => {
       const { verifyDesktopRuntime } = await import('../lib/types/runtime-tree.js')

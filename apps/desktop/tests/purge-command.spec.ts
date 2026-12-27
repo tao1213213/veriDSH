@@ -45,7 +45,6 @@ it('blocks the upstream purge command before loading any release settings', asyn
     'desktop-package-environment.mjs': "export const loadDesktopPackageEnvironment = () => { throw new Error('unexpected credentials read') }",
     'desktop-upload-plan.ts': "export const createDesktopUploadPlan = () => { throw new Error('unexpected installer read') }",
     'desktop-upload-run.ts': "export const uploadDesktopRelease = () => { throw new Error('unexpected upload') }",
-    'desktop-release-tag.ts': "export const desktopReleaseTag = () => { throw new Error('unexpected tag') }; export const tagDesktopRelease = desktopReleaseTag",
     'desktop-edgeone.ts': `
       import assert from 'node:assert/strict'
       export class DesktopPurgeError extends Error {}

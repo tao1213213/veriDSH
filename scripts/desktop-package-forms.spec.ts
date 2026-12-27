@@ -16,7 +16,7 @@ it.each(['macos-package', 'macos-intel-package', 'windows-package', 'linux-packa
 )
 
 it('presents common packaging fields in the same order with the same defaults', () => {
-  const workflows = ['macos-package.yml', 'macos-intel-package.yml', 'windows-package.yml'].map(name =>
+  const workflows = ['macos-package.yml', 'macos-intel-package.yml', 'windows-package.yml', 'windows-arm64-package.yml'].map(name =>
     yaml.load(readFileSync(resolve(import.meta.dirname, '../.github/workflows', name), 'utf8')) as {
       on: { workflow_dispatch: { inputs: Record<string, Record<string, unknown>> } }
     })
